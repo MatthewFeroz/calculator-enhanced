@@ -1,0 +1,26 @@
+# Virtual environment
+venv/
+.venv/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Test & coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+test-results/
+
+# Logs
+logs/
+*.log
+
+# Local database and environment overrides
+*.db
+.env
+
+# IDE / OS files
+.vscode/
+.idea/
+.DS_Store
