@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.user import User
-from app.schemas.user import UserCreate, UserRead
+from app.schemas.user import UserCreate, UserResponse
 from app.security import verify_password
 from app.services.users import DuplicateUserError, create_user
 
@@ -19,9 +19,12 @@ def valid_user_data(**overrides: str) -> UserCreate:
     """Build valid, deterministic user input with optional field overrides."""
 
     values = {
+        "first_name": "Database",
+        "last_name": "User",
         "username": "database_user",
         "email": "database@example.com",
-        "password": "SecurePass123",
+        "password": "SecurePass123!",
+        "confirm_password": "SecurePass123!",
     }
     values.update(overrides)
     return UserCreate.model_validate(values)
@@ -46,7 +49,7 @@ def test_create_user_persists_only_a_password_hash(
     assert verify_password(user_data.password, stored_user.password_hash)
     assert stored_user.created_at is not None
 
-    public_data = UserRead.model_validate(stored_user).model_dump()
+    public_data = UserResponse.model_validate(stored_user).model_dump()
     assert "password" not in public_data
     assert "password_hash" not in public_data
 
@@ -69,13 +72,16 @@ def test_create_user_rejects_duplicate_identifiers(
     assert original.id is not None
 
     duplicate_data = {
+        "first_name": "Second",
+        "last_name": "User",
         "username": "second_user",
         "email": "second@example.com",
-        "password": "AnotherPass456",
+        "password": "AnotherPass456!",
+        "confirm_password": "AnotherPass456!",
     }
     duplicate_data[duplicate_field] = duplicate_value
 
-    with pytest.raises(DuplicateUserError, match="already registered"):
+    with pytest.raises(DuplicateUserError, match="already exists"):
         create_user(postgres_session, UserCreate.model_validate(duplicate_data))
 
 
@@ -89,6 +95,8 @@ def test_database_unique_constraint_protects_direct_inserts(
         User(
             username="constraint_user",
             email="first@example.com",
+            first_name="Constraint",
+            last_name="User",
             password_hash=password_hash,
         )
     )
@@ -98,6 +106,8 @@ def test_database_unique_constraint_protects_direct_inserts(
         User(
             username="constraint_user",
             email="second@example.com",
+            first_name="Constraint",
+            last_name="User",
             password_hash=password_hash,
         )
     )
@@ -114,4 +124,3 @@ def test_invalid_email_never_reaches_postgres(postgres_session: Session) -> None
 
     user_count = postgres_session.scalar(select(func.count()).select_from(User))
     assert user_count == 0
-

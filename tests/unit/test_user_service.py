@@ -18,14 +18,16 @@ def test_create_user_translates_database_race_to_domain_error() -> None:
         "duplicate key", params={}, orig=Exception("unique constraint")
     )
     user_data = UserCreate(
+        first_name="Race",
+        last_name="User",
         username="race_user",
         email="race@example.com",
-        password="SecurePass123",
+        password="SecurePass123!",
+        confirm_password="SecurePass123!",
     )
 
-    with pytest.raises(DuplicateUserError, match="already registered"):
+    with pytest.raises(DuplicateUserError, match="already exists"):
         create_user(database, user_data)
 
     database.add.assert_called_once()
     database.rollback.assert_called_once_with()
-

@@ -1,15 +1,20 @@
 """Integration tests for calculations against an actual PostgreSQL database."""
 
+from uuid import uuid4
+
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.calculations import CalculationType
 from app.models import Calculation, User
-from app.schemas.calculation import CalculationCreate, CalculationRead
-from app.services.calculations import UserNotFoundError, create_calculation
+from app.schemas.calculation import CalculationBase, CalculationResponse, CalculationUpdate
+from app.services.calculations import (
+    UserNotFoundError,
+    create_calculation,
+    update_calculation,
+)
 
 
 pytestmark = pytest.mark.postgres
@@ -21,8 +26,8 @@ def persist_user(postgres_session: Session) -> User:
     user = User(
         username="calculation_owner",
         email="owner@example.com",
-        # Integration tests do not authenticate this fixture account.  The
-        # value is deliberately hash-shaped and never contains a raw password.
+        first_name="Calc",
+        last_name="Owner",
         password_hash="$2b$12$abcdefghijklmnopqrstuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
     )
     postgres_session.add(user)
@@ -32,17 +37,18 @@ def persist_user(postgres_session: Session) -> User:
 
 
 @pytest.mark.parametrize(
-    "calculation_type, expected_result",
+    "calculation_type, inputs, expected_result",
     [
-        ("Add", 12.0),
-        ("Subtract", 4.0),
-        ("Multiply", 32.0),
-        ("Divide", 2.0),
+        ("addition", [8, 4], 12.0),
+        ("subtraction", [8, 4], 4.0),
+        ("multiplication", [8, 4], 32.0),
+        ("division", [8, 4], 2.0),
     ],
 )
 def test_create_calculation_persists_each_operation(
     postgres_session: Session,
     calculation_type: str,
+    inputs: list[float],
     expected_result: float,
 ) -> None:
     """The service computes and stores every supported operation correctly."""
@@ -51,7 +57,7 @@ def test_create_calculation_persists_each_operation(
     calculation = create_calculation(
         postgres_session,
         user.id,
-        CalculationCreate(a=8, b=4, type=calculation_type),
+        CalculationBase(inputs=inputs, type=calculation_type),
     )
     postgres_session.commit()
     postgres_session.expire_all()
@@ -62,14 +68,36 @@ def test_create_calculation_persists_each_operation(
 
     assert stored is not None
     assert stored.user_id == user.id
-    assert stored.type is CalculationType(calculation_type)
+    assert stored.type == calculation_type
     assert stored.result == expected_result
     assert stored.created_at is not None
     assert stored.user.username == "calculation_owner"
 
-    public_data = CalculationRead.model_validate(stored).model_dump()
+    public_data = CalculationResponse.model_validate(stored).model_dump()
     assert public_data["result"] == expected_result
     assert "user" not in public_data
+
+
+def test_update_calculation_changes_type_and_result(postgres_session: Session) -> None:
+    """The PUT-path service handles operation changes, not only input changes."""
+
+    user = persist_user(postgres_session)
+    calculation = create_calculation(
+        postgres_session,
+        user.id,
+        CalculationBase(inputs=[3, 4], type="multiplication"),
+    )
+
+    updated = update_calculation(
+        postgres_session,
+        calculation,
+        CalculationUpdate(type="division", inputs=[30, 5]),
+    )
+    postgres_session.commit()
+
+    assert updated.type == "division"
+    assert updated.inputs == [30.0, 5.0]
+    assert updated.result == 6.0
 
 
 def test_user_relationship_contains_calculation(postgres_session: Session) -> None:
@@ -79,7 +107,7 @@ def test_user_relationship_contains_calculation(postgres_session: Session) -> No
     calculation = create_calculation(
         postgres_session,
         user.id,
-        CalculationCreate(a=3, b=7, type="Add"),
+        CalculationBase(inputs=[3, 7], type="addition"),
     )
     postgres_session.commit()
 
@@ -93,8 +121,8 @@ def test_service_rejects_unknown_user(postgres_session: Session) -> None:
     with pytest.raises(UserNotFoundError, match="does not exist"):
         create_calculation(
             postgres_session,
-            999_999,
-            CalculationCreate(a=1, b=2, type="Add"),
+            uuid4(),
+            CalculationBase(inputs=[1, 2], type="addition"),
         )
 
     calculation_count = postgres_session.scalar(
@@ -110,10 +138,9 @@ def test_foreign_key_rejects_direct_orphan_insert(
 
     postgres_session.add(
         Calculation(
-            user_id=999_999,
-            a=1.0,
-            b=2.0,
-            type=CalculationType.ADD,
+            user_id=uuid4(),
+            inputs=[1.0, 2.0],
+            type="addition",
             result=3.0,
         )
     )
@@ -130,15 +157,13 @@ def test_deleting_user_cascades_to_calculation(postgres_session: Session) -> Non
     calculation = create_calculation(
         postgres_session,
         user.id,
-        CalculationCreate(a=6, b=3, type="Divide"),
+        CalculationBase(inputs=[6, 3], type="division"),
     )
     postgres_session.commit()
     calculation_id = calculation.id
 
     postgres_session.delete(user)
     postgres_session.commit()
-    # This fixture keeps committed objects alive for convenient assertions.
-    # Clear that identity cache so the following lookup must query PostgreSQL.
     postgres_session.expunge_all()
 
     assert postgres_session.get(Calculation, calculation_id) is None
@@ -151,8 +176,8 @@ def test_invalid_division_never_reaches_postgres(
 
     persist_user(postgres_session)
 
-    with pytest.raises(ValidationError, match="b must be nonzero"):
-        CalculationCreate(a=10, b=0, type="Divide")
+    with pytest.raises(ValidationError, match="Cannot divide by zero"):
+        CalculationBase(inputs=[10, 0], type="division")
 
     calculation_count = postgres_session.scalar(
         select(func.count()).select_from(Calculation)

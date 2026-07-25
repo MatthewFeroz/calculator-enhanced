@@ -2,58 +2,57 @@
 
 import pytest
 
-from app.calculations.factory import (
-    AddOperation,
-    CalculationFactory,
-    DivideOperation,
-    MultiplyOperation,
-    SubtractOperation,
+from app.calculations.types import CalculationType, compute, parse_calculation_type
+from app.models.calculation import (
+    Addition,
+    Calculation,
+    Division,
+    Multiplication,
+    Subtraction,
 )
-from app.calculations.types import CalculationType, parse_calculation_type
 
 
 @pytest.mark.parametrize(
-    "calculation_type, operation_class, expected",
+    "calculation_type, expected_class, inputs, expected",
     [
-        (CalculationType.ADD, AddOperation, 12.0),
-        (CalculationType.SUBTRACT, SubtractOperation, 4.0),
-        (CalculationType.MULTIPLY, MultiplyOperation, 32.0),
-        (CalculationType.DIVIDE, DivideOperation, 2.0),
+        ("addition", Addition, [8, 4], 12.0),
+        ("subtraction", Subtraction, [8, 4], 4.0),
+        ("multiplication", Multiplication, [8, 4], 32.0),
+        ("division", Division, [8, 4], 2.0),
     ],
-    ids=["add", "subtract", "multiply", "divide"],
+    ids=["addition", "subtraction", "multiplication", "division"],
 )
-def test_factory_selects_and_executes_each_operation(
-    calculation_type: CalculationType,
-    operation_class: type,
+def test_factory_selects_each_polymorphic_model(
+    calculation_type: str,
+    expected_class: type[Calculation],
+    inputs: list[float],
     expected: float,
 ) -> None:
-    """Each enum value maps to the correct strategy and arithmetic result."""
+    """Each operation name creates the matching SQLAlchemy subclass."""
 
-    operation = CalculationFactory.create(calculation_type)
+    calculation = Calculation.create(calculation_type, __import__("uuid").uuid4(), inputs)
 
-    assert isinstance(operation, operation_class)
-    assert CalculationFactory.calculate(calculation_type, 8.0, 4.0) == expected
-
-
-def test_factory_accepts_trimmed_case_insensitive_type() -> None:
-    """Text input is normalized before the factory selects a strategy."""
-
-    operation = CalculationFactory.create("  multiply  ")
-
-    assert isinstance(operation, MultiplyOperation)
-    assert operation.calculate(2.5, 4.0) == 10.0
+    assert isinstance(calculation, expected_class)
+    assert calculation.get_result() == expected
 
 
-@pytest.mark.parametrize("invalid_type", ["Power", "", 42, None])
+def test_type_parser_accepts_trimmed_case_insensitive_type() -> None:
+    """Text input is normalized before the model factory selects a subclass."""
+
+    assert parse_calculation_type("  Multiplication  ") is CalculationType.MULTIPLICATION
+    assert compute("  multiplication  ", [2.5, 4.0]) == 10.0
+
+
+@pytest.mark.parametrize("invalid_type", ["power", "", 42, None])
 def test_parse_calculation_type_rejects_unknown_values(invalid_type: object) -> None:
     """Unsupported operation values fail with a useful list of choices."""
 
-    with pytest.raises(ValueError, match="Add, Subtract, Multiply, Divide"):
+    with pytest.raises(ValueError, match="addition, division, multiplication, subtraction"):
         parse_calculation_type(invalid_type)
 
 
-def test_factory_division_rejects_zero() -> None:
-    """The factory remains safe even when called without a Pydantic schema."""
+def test_division_rejects_zero() -> None:
+    """The domain operation remains safe even when called without Pydantic."""
 
     with pytest.raises(ValueError, match="Cannot divide by zero"):
-        CalculationFactory.calculate(CalculationType.DIVIDE, 10.0, 0.0)
+        compute(CalculationType.DIVISION, [10.0, 0.0])

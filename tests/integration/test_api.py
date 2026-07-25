@@ -10,14 +10,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main as main_module
+from app.database import Base, engine
 from main import app
 
 
 @pytest.fixture
 def client():
     """Provide a TestClient wired to the FastAPI app."""
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
     with TestClient(app) as client:
         yield client
+    Base.metadata.drop_all(bind=engine)
 
 
 def test_homepage_returns_html(client):
@@ -114,3 +118,65 @@ def test_unexpected_operation_errors_are_safe(
         assert response.json() == {"error": "Internal Server Error"}
     else:
         assert response.json() == {"error": "forced test failure"}
+
+
+def register_and_login(client: TestClient) -> dict[str, str]:
+    """Create an account and return authorization headers for it."""
+
+    user_data = {
+        "first_name": "Api",
+        "last_name": "User",
+        "email": "api.user@example.com",
+        "username": "api_user",
+        "password": "SecurePass123!",
+        "confirm_password": "SecurePass123!",
+    }
+    register_response = client.post("/auth/register", json=user_data)
+    assert register_response.status_code == 201, register_response.text
+
+    login_response = client.post(
+        "/auth/login",
+        json={"username": user_data["username"], "password": user_data["password"]},
+    )
+    assert login_response.status_code == 200, login_response.text
+    token_data = login_response.json()
+    return {"Authorization": f"Bearer {token_data['access_token']}"}
+
+
+def test_auth_and_calculation_bread_flow(client: TestClient) -> None:
+    """Register, log in, then browse/read/edit/add/delete calculations."""
+
+    headers = register_and_login(client)
+
+    create_response = client.post(
+        "/calculations",
+        json={"type": "multiplication", "inputs": [3, 4]},
+        headers=headers,
+    )
+    assert create_response.status_code == 201, create_response.text
+    calculation = create_response.json()
+    assert calculation["result"] == 12.0
+
+    list_response = client.get("/calculations", headers=headers)
+    assert list_response.status_code == 200
+    assert [item["id"] for item in list_response.json()] == [calculation["id"]]
+
+    read_response = client.get(f"/calculations/{calculation['id']}", headers=headers)
+    assert read_response.status_code == 200
+    assert read_response.json()["id"] == calculation["id"]
+
+    update_response = client.put(
+        f"/calculations/{calculation['id']}",
+        json={"type": "division", "inputs": [30, 5]},
+        headers=headers,
+    )
+    assert update_response.status_code == 200, update_response.text
+    updated = update_response.json()
+    assert updated["type"] == "division"
+    assert updated["result"] == 6.0
+
+    delete_response = client.delete(f"/calculations/{calculation['id']}", headers=headers)
+    assert delete_response.status_code == 204
+
+    missing_response = client.get(f"/calculations/{calculation['id']}", headers=headers)
+    assert missing_response.status_code == 404
