@@ -8,6 +8,7 @@ Shared pytest fixtures for end-to-end testing.
 """
 
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -20,20 +21,33 @@ import requests
 # dedicated PostgreSQL suite below uses TEST_DATABASE_URL independently.
 os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 
-SERVER_URL = "http://127.0.0.1:8000/"
-
-
 @pytest.fixture(scope="session")
 def fastapi_server():
-    """Run the FastAPI app in a subprocess for the duration of the session."""
-    process = subprocess.Popen([sys.executable, "main.py"])
+    """Run the FastAPI app on a free port for the duration of the session."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    server_url = f"http://127.0.0.1:{port}/"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ]
+    )
 
     # Poll until the server answers or the timeout expires.
     timeout = 30
     start = time.time()
     while time.time() - start < timeout:
         try:
-            if requests.get(SERVER_URL).status_code == 200:
+            if requests.get(server_url).status_code == 200:
                 break
         except requests.exceptions.ConnectionError:
             pass
@@ -42,7 +56,7 @@ def fastapi_server():
         process.terminate()
         raise RuntimeError("FastAPI server failed to start within timeout.")
 
-    yield
+    yield server_url
 
     process.terminate()
     process.wait()
