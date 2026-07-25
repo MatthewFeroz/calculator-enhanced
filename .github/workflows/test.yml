@@ -8,7 +8,7 @@ on:
 
 # Cancel an older run for the same branch after a newer commit is pushed.
 concurrency:
-  group: module-11-${{ github.workflow }}-${{ github.ref }}
+  group: module-12-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -76,12 +76,12 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: Build candidate image
-        run: docker build --tag calculator-sql:test .
+        run: docker build --tag calculator-enhanced:test .
 
       - name: Smoke-test candidate container
         run: |
           docker run --detach --name calculator-smoke --publish 8000:8000 \
-            --env DATABASE_URL=sqlite+pysqlite:///:memory: calculator-sql:test
+            --env DATABASE_URL=sqlite+pysqlite:///:memory: calculator-enhanced:test
           trap 'docker rm --force calculator-smoke' EXIT
           for attempt in {1..20}; do
             if curl --fail --silent http://localhost:8000/health; then
@@ -96,7 +96,7 @@ jobs:
         # Pin the verified v0.36.0 commit instead of a mutable version tag.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: 'calculator-sql:test'
+          image-ref: 'calculator-enhanced:test'
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
@@ -131,8 +131,8 @@ jobs:
           context: .
           push: true
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/calculator-sql:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/calculator-sql:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/calculator-enhanced:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/calculator-enhanced:${{ github.sha }}
           platforms: linux/amd64,linux/arm64
           cache-from: type=gha
           cache-to: type=gha,mode=max

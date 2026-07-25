@@ -1,115 +1,53 @@
-# Module 11 - SQLAlchemy Calculations, Pydantic Validation, and CI/CD
+# Module 12 - Calculator Enhanced
 
-[![CI/CD](https://github.com/MatthewFeroz/calculator-sql/actions/workflows/test.yml/badge.svg)](https://github.com/MatthewFeroz/calculator-sql/actions/workflows/test.yml)
+FastAPI calculator API extended with user registration/login and authenticated
+calculation history.
 
-This project builds on the secure Module 10 user foundation by adding a
-tested calculation data layer. SQLAlchemy persists user-owned calculations,
-Pydantic validates operands and operation types, and a factory selects the
-correct Add, Subtract, Multiply, or Divide strategy. Calculation HTTP routes
-are intentionally deferred until Module 12.
+This project builds on the tested Module 11 SQLAlchemy data layer and exposes
+the Module 12 REST routes:
 
-- GitHub repository: [MatthewFeroz/calculator-sql](https://github.com/MatthewFeroz/calculator-sql)
-- Docker Hub repository: [matthewferoz/calculator-sql](https://hub.docker.com/r/matthewferoz/calculator-sql)
+- `POST /auth/register` creates a user account.
+- `POST /auth/login` accepts JSON credentials and returns a bearer token.
+- `POST /auth/token` accepts OAuth2 form credentials for Swagger's Authorize
+  button.
+- `GET /auth/me` returns the authenticated account.
+- `POST /calculations` adds a calculation for the current user.
+- `GET /calculations` browses the current user's calculation history.
+- `GET /calculations/{id}` reads one calculation.
+- `PUT /calculations/{id}` edits inputs and can change the operation type.
+- `DELETE /calculations/{id}` deletes one calculation.
 
-## Calculation Design
+The legacy two-number browser calculator and `/add`, `/subtract`, `/multiply`,
+and `/divide` endpoints are kept so earlier module behavior continues to work.
 
-The `calculations` table is defined entirely with SQLAlchemy:
+## Module 12 Fix
 
-| Column | Purpose |
-| --- | --- |
-| `id` | Database-generated integer primary key |
-| `user_id` | Required foreign key to `users.id`, indexed with cascade delete |
-| `a` | First finite numeric operand |
-| `b` | Second finite numeric operand |
-| `type` | Enum restricted to Add, Subtract, Multiply, or Divide |
-| `result` | Result computed by the factory and stored for history |
-| `created_at` | Database-generated, timezone-aware timestamp |
-
-The implementation separates responsibilities:
-
-1. `CalculationCreate` uses strict input validation, normalizes operation
-   names, rejects unknown types, and prevents division by zero.
-2. `CalculationFactory` instantiates an operation strategy behind a shared
-   interface and reuses the existing arithmetic functions.
-3. `create_calculation` verifies that the owner exists, computes the result,
-   and stages the SQLAlchemy record without depending on an API route.
-4. PostgreSQL enforces the user foreign key and deletes calculation history
-   when its owning user is deleted.
-5. `CalculationRead` serializes stored data without exposing the related user
-   object or any credential fields.
-
-The existing `User` model continues to store only a salted bcrypt password
-hash. Username and email uniqueness remain protected by PostgreSQL constraints.
+The video transcript points out a bug in the reference implementation: updating a
+calculation changes inputs but not the calculation type. This project fixes that
+by validating `CalculationUpdate.type`, writing the changed discriminator through
+SQLAlchemy, and recomputing `result` from the stored type and inputs.
 
 ## Project Structure
 
 ```text
 app/
-|-- calculations/
-|   |-- factory.py          # Factory and arithmetic strategy classes
-|   `-- types.py            # Shared CalculationType enum and parser
-|-- database.py             # SQLAlchemy engine, sessions, and shared Base
-|-- database_init.py        # Create-if-missing table initialization
-|-- models/
-|   |-- calculation.py      # Calculation table and User relationship
-|   `-- user.py             # Secure User table and calculation collection
-|-- schemas/
-|   |-- calculation.py      # CalculationCreate and CalculationRead
-|   `-- user.py             # UserCreate and UserRead
-|-- services/
-|   |-- calculations.py     # Route-independent calculation persistence
-|   `-- users.py            # Secure user creation
-|-- operations/             # Existing arithmetic functions
-`-- security.py             # bcrypt hash and verify functions
+|-- auth/                  # Bearer-token dependencies and token helpers
+|-- calculations/          # Operation enum, parsing, validation, compute logic
+|-- database.py            # SQLAlchemy engine, sessions, shared Base
+|-- database_init.py       # Create-if-missing table initialization
+|-- models/                # User and polymorphic Calculation ORM models
+|-- routers/               # Auth and calculation REST routes
+|-- schemas/               # Pydantic request/response models
+|-- services/              # Route-independent user and calculation logic
+|-- operations/            # Legacy two-number arithmetic endpoints
+`-- security.py            # bcrypt hash and verify helpers
 tests/
-|-- unit/                   # Factory, schema, security, and service tests
-|-- integration/            # API and real PostgreSQL persistence tests
-`-- e2e/                    # Playwright tests against a live application
-.github/workflows/test.yml  # Test -> smoke/scan -> Docker Hub deployment
+|-- unit/
+|-- integration/
+`-- e2e/
 ```
 
-## Run the Application with Docker Compose
-
-Prerequisite: Docker Desktop with Docker Compose.
-
-```bash
-docker compose up --build
-```
-
-After the services become healthy:
-
-- Application: <http://localhost:8000>
-- Interactive API docs: <http://localhost:8000/docs>
-- Health check: <http://localhost:8000/health>
-- pgAdmin: <http://localhost:5050> (`admin@example.com` / `admin`)
-- PostgreSQL: `localhost:5432`, database `fastapi_db`, user/password
-  `postgres` / `postgres`
-
-The application creates missing mapped tables at startup. If an older course
-volume contains an incompatible raw-SQL `calculations` table, recreate the
-local coursework volumes before the first Module 11 run:
-
-```bash
-# Warning: this deletes local PostgreSQL and pgAdmin volume data.
-docker compose down --volumes
-docker compose up --build
-```
-
-## Run Tests Locally
-
-### 1. Create the Python environment
-
-Windows PowerShell:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-playwright install chromium
-```
-
-macOS/Linux:
+## Run Locally
 
 ```bash
 python3 -m venv .venv
@@ -117,100 +55,54 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 playwright install chromium
+python main.py
 ```
 
-### 2. Run tests that do not require PostgreSQL
+Open:
+
+- App: <http://localhost:8000>
+- API docs: <http://localhost:8000/docs>
+- Health: <http://localhost:8000/health>
+
+## Run with Docker Compose
+
+```bash
+docker compose up --build
+```
+
+Compose starts:
+
+- FastAPI app on <http://localhost:8000>
+- PostgreSQL on `localhost:5432`
+- pgAdmin on <http://localhost:5050> with `admin@example.com` / `admin`
+
+## Test
+
+Run the non-PostgreSQL tests:
 
 ```bash
 pytest -m "not postgres"
 ```
 
-PostgreSQL tests skip unless `TEST_DATABASE_URL` is explicitly defined. This
-safety rule prevents test cleanup from targeting the normal development
-database.
-
-### 3. Run the complete suite with real PostgreSQL
-
-Start a disposable PostgreSQL 17 test container:
+Run the complete suite with a disposable PostgreSQL database:
 
 ```bash
-docker run --rm --detach --name calculator-sql-test-db \
+docker run --rm --detach --name calculator-enhanced-test-db \
   --publish 5433:5432 \
   --env POSTGRES_USER=postgres \
   --env POSTGRES_PASSWORD=postgres \
   --env POSTGRES_DB=calculator_test \
   postgres:17
+
+TEST_DATABASE_URL="postgresql+psycopg2://postgres:postgres@localhost:5433/calculator_test" pytest
+docker stop calculator-enhanced-test-db
 ```
 
-Windows PowerShell:
+Current local verification: `123 passed`, 95% coverage.
 
-```powershell
-$env:TEST_DATABASE_URL = "postgresql+psycopg2://postgres:postgres@localhost:5433/calculator_test"
-pytest
-docker stop calculator-sql-test-db
-```
+## Submission Notes
 
-macOS/Linux:
-
-```bash
-export TEST_DATABASE_URL="postgresql+psycopg2://postgres:postgres@localhost:5433/calculator_test"
-pytest
-docker stop calculator-sql-test-db
-```
-
-The complete Module 11 suite contains 118 unit, API integration, PostgreSQL,
-and Playwright tests. Coverage is measured across `app/` and `main.py`.
-
-Useful targeted commands:
-
-```bash
-pytest tests/unit/test_calculation_factory.py -v
-pytest tests/unit/test_calculation_schemas.py -v
-pytest tests/integration/test_calculations_database.py -v
-pytest -m postgres -v
-```
-
-## Build and Run the Production Image
-
-```bash
-docker build --tag calculator-sql:local .
-docker run --rm --publish 8000:8000 \
-  --env DATABASE_URL="sqlite+pysqlite:///:memory:" \
-  calculator-sql:local
-```
-
-The image runs as an unprivileged Linux user and includes an HTTP health check.
-After CI deploys successfully, run the published image with:
-
-```bash
-docker pull matthewferoz/calculator-sql:latest
-docker run --rm --publish 8000:8000 \
-  --env DATABASE_URL="sqlite+pysqlite:///:memory:" \
-  matthewferoz/calculator-sql:latest
-```
-
-## CI/CD Pipeline
-
-`.github/workflows/test.yml` runs for pushes and pull requests to `main`:
-
-1. **test** starts PostgreSQL 17, installs Chromium, runs all 118 tests, and
-   uploads JUnit and XML coverage reports.
-2. **security** builds the image, performs a live `/health` smoke test, and
-   fails on fixable high or critical Trivy findings.
-3. **deploy** runs only for successful pushes to `main`, then publishes Linux
-   AMD64 and ARM64 images as both `latest` and the immutable Git commit SHA.
-
-The deploy job uses the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository
-secrets and targets the `production` GitHub environment. Third-party actions
-are pinned to full commit identifiers.
-
-## Deployment Evidence
-
-![Successful GitHub Actions test, security, and deploy jobs](PIC1.png)
-
-![Published Docker Hub latest and commit-SHA tags](PIC2.png)
-
-## Legacy Module 9 SQL Exercises
-
-The scripts in `sql/` remain as earlier raw-SQL exercises. The Module 11
-application model and its tests use SQLAlchemy rather than those scripts.
+The important learning path for Module 12 is tracing a request through the
+route, Pydantic schema, service layer, SQLAlchemy model, database commit, and
+response schema. The authenticated calculation routes use the token's user ID as
+the owner, so clients cannot create or read calculations for another account.
