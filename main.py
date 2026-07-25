@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from app.operations import add, subtract, multiply, divide
 from app.database_init import init_db
+from app.routers import auth, calculations
 
 
 # ---------------------------------------------------------------------------
@@ -57,9 +58,11 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="FastAPI Calculator with Secure Users",
-    description="Calculator API extended with a secure SQLAlchemy user model.",
+    description="Calculator API extended with user auth and calculation history.",
     lifespan=lifespan,
 )
+app.include_router(auth.router)
+app.include_router(calculations.router)
 
 # Jinja2 renders HTML templates from the templates/ directory.
 templates = Jinja2Templates(directory="templates")

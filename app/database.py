@@ -11,6 +11,7 @@ import os
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 
 # Docker Compose overrides this value so the application connects to the ``db``
@@ -31,6 +32,12 @@ def get_database_url() -> str:
     return os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
 
 
+def is_in_memory_sqlite(url: str) -> bool:
+    """Report whether a URL names a SQLite database that exists only in memory."""
+
+    return url.startswith("sqlite") and (":memory:" in url or url.endswith("sqlite://"))
+
+
 def create_database_engine(database_url: str | None = None) -> Engine:
     """Build an engine for PostgreSQL or SQLite.
 
@@ -40,7 +47,18 @@ def create_database_engine(database_url: str | None = None) -> Engine:
     """
 
     url = database_url or get_database_url()
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+    if not url.startswith("sqlite"):
+        return create_engine(url, pool_pre_ping=True)
+
+    connect_args = {"check_same_thread": False}
+    if is_in_memory_sqlite(url):
+        # An in-memory SQLite database lives inside a single connection and is
+        # discarded when that connection closes.  The default pool hands out a
+        # fresh connection per checkout, so tables created at startup would be
+        # invisible to the next request and every query would fail with
+        # "no such table".  StaticPool reuses one connection so the database is
+        # genuinely shared for the process's lifetime.
+        return create_engine(url, connect_args=connect_args, poolclass=StaticPool)
     return create_engine(url, pool_pre_ping=True, connect_args=connect_args)
 
 
