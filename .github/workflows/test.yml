@@ -5,6 +5,7 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
 
 # Cancel an older run for the same branch after a newer commit is pushed.
 concurrency:
